@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voxel Fire Sim</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box;}
+    html,body{width:100%;height:100%;overflow:hidden;background:#eee;font-family:'Segoe UI',sans-serif;}
+    canvas{display:block;}
+    #panel{
+      position:fixed;top:0;left:0;width:240px;height:100%;
+      background:rgba(255,255,255,0.92);backdrop-filter:blur(14px);
+      box-shadow:2px 0 20px rgba(0,0,0,0.08);z-index:200;
+      display:flex;flex-direction:column;overflow-y:auto;transition:transform 0.3s;
+    }
+    #panel.collapsed{transform:translateX(-240px);}
+    #panel-toggle{
+      position:fixed;top:12px;left:12px;z-index:300;
+      width:32px;height:32px;border:none;border-radius:8px;
+      background:rgba(255,255,255,0.9);box-shadow:0 1px 6px rgba(0,0,0,0.12);
+      cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;
+      transition:left 0.3s;
+    }
+    #panel:not(.collapsed) ~ #panel-toggle{left:248px;}
+    /* 플로팅 시뮬 탭 */
+    #sim-tab{
+      position:fixed;top:52px;left:12px;z-index:300;
+      width:220px;
+      background:rgba(255,255,255,0.95);backdrop-filter:blur(14px);
+      box-shadow:0 2px 12px rgba(0,0,0,0.12);border-radius:10px;
+      padding:10px 12px;transition:left 0.3s,opacity 0.2s;
+    }
+    #panel:not(.collapsed) ~ #sim-tab{left:248px;}
+    #sim-tab.hidden{opacity:0;pointer-events:none;}
+    #sim-tab .st-title{font-size:10px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;}
+    #sim-tab .st-row{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px;}
+    #sim-tab .st-row:last-child{margin-bottom:0;}
+    #sim-tab .st-divider{height:1px;background:#e8eaed;margin:7px 0;}
+    #sim-tab .st-slider{display:flex;flex-direction:column;gap:1px;margin-bottom:4px;}
+    #sim-tab .st-slider label{font-size:10px;color:#555;display:flex;align-items:center;gap:3px;}
+    #sim-tab .st-slider input[type=range]{width:100%;height:14px;}
+    .section{padding:10px 14px;border-bottom:1px solid #e8eaed;}
+    .section-title{font-size:11px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;}
+    .section .row{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;}
+    .section .row:last-child{margin-bottom:0;}
+    .btn{
+      padding:6px 10px;border:1px solid #ddd;border-radius:6px;
+      background:#f5f7fa;color:#333;font-size:11px;font-weight:500;
+      cursor:pointer;transition:all 0.12s;white-space:nowrap;flex:1;text-align:center;
+    }
+    .btn:hover{background:#e8ecf1;}
+    .btn.accent{background:#2d9d6a;color:#fff;border-color:transparent;}
+    .btn.accent:hover{background:#35b87d;}
+    .btn.danger{background:#d94444;color:#fff;border-color:transparent;}
+    .btn.danger:hover{background:#e05555;}
+    .btn.active{background:#3a7bd5;color:#fff;border-color:transparent;}
+    .btn.fire-active{background:#d94444;color:#fff;border-color:transparent;}
+    .btn.water-active{background:#1a6baa;color:#fff;border-color:transparent;}
+    .btn.dust-active{background:#b8956a;color:#fff;border-color:transparent;}
+    .btn.vent-active{background:#556677;color:#fff;border-color:transparent;}
+    .btn-sm{padding:4px 8px;font-size:10px;border-radius:5px;}
+    .lbl{font-size:11px;color:#555;display:flex;align-items:center;gap:4px;}
+    .inp{
+      width:52px;padding:4px;border:1px solid #ddd;border-radius:5px;
+      background:#fff;color:#333;font-size:11px;text-align:center;
+    }
+    .hint{font-size:10px;color:#999;margin-top:4px;line-height:1.4;}
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+
+<div id="panel">
+  <!-- Model -->
+  <div class="section">
+    <div class="section-title">Model</div>
+    <div class="row">
+      <button id="btn-load-glb" class="btn accent">Load GLB</button>
+      <button id="btn-import" class="btn">Import</button>
+      <button id="btn-remove-model" class="btn danger">Remove</button>
+    </div>
+  </div>
+
+  <!-- Voxel -->
+  <div class="section">
+    <div class="section-title">Voxel</div>
+    <div class="row">
+      <label class="lbl">Size <input type="number" id="voxel-size" value="0.3" min="0.1" step="0.05" class="inp"/></label>
+      <button id="btn-build-voxel" class="btn accent">Build</button>
+      <button id="btn-erase-wall" class="btn danger" style="flex:0;padding:6px 8px">Erase</button>
+    </div>
+    <div class="row">
+      <button id="btn-remove-voxel" class="btn danger">Remove Voxel</button>
+    </div>
+  </div>
+
+  <!-- Placement + Simulation은 플로팅 탭으로 이동 — 패널에는 숨김 요소만 유지 -->
+  <div style="display:none">
+    <button id="btn-mode-fire"></button><button id="btn-mode-water"></button><button id="btn-mode-dust"></button>
+    <button id="btn-mode-drain"></button><button id="btn-mode-vent"></button><button id="btn-mode-erase"></button>
+    <input id="fire-speed" value="3"/><span id="fire-speed-val"></span>
+    <input id="water-speed" value="1"/><span id="water-speed-val"></span>
+    <input id="drain-speed" value="3"/><span id="drain-speed-val"></span>
+    <input id="vent-speed" value="3"/><span id="vent-speed-val"></span>
+    <button id="btn-start-sim"></button><button id="btn-stop-sim"></button><button id="btn-reset-sim"></button>
+    <input id="sim-speed" value="150"/>
+  </div>
+
+  <!-- Visibility -->
+  <div class="section">
+    <div class="section-title">Visibility</div>
+    <div class="row">
+      <button id="btn-toggle-wall" class="btn active">Voxel</button>
+      <button id="btn-toggle-fire" class="btn active">Fire</button>
+      <button id="btn-toggle-smoke" class="btn active">Smoke</button>
+    </div>
+    <div class="row">
+      <button id="btn-toggle-water" class="btn active">Water</button>
+      <button id="btn-toggle-dust" class="btn active">Dust</button>
+      <button id="btn-toggle-box" class="btn active">Boundary</button>
+    </div>
+    <div class="row" style="flex-direction:column;gap:2px">
+      <label class="lbl">Voxel Clip (Y) <span id="clip-val" style="color:#3a7bd5">OFF</span></label>
+      <input type="range" id="y-clip" min="0" max="100" value="100" style="width:100%;accent-color:#3a7bd5"/>
+    </div>
+    <div class="row" style="flex-direction:column;gap:2px">
+      <label class="lbl">Model Clip (Y) <span id="mclip-y-val" style="color:#e67e22">OFF</span></label>
+      <input type="range" id="mclip-y" min="0" max="100" value="100" style="width:100%;accent-color:#e67e22"/>
+    </div>
+    <div class="row" style="flex-direction:column;gap:2px">
+      <label class="lbl">Model Clip (X) <span id="mclip-x-val" style="color:#27ae60">OFF</span></label>
+      <input type="range" id="mclip-x" min="0" max="100" value="100" style="width:100%;accent-color:#27ae60"/>
+    </div>
+    <div class="row" style="flex-direction:column;gap:2px">
+      <label class="lbl">Model Clip (Z) <span id="mclip-z-val" style="color:#8e44ad">OFF</span></label>
+      <input type="range" id="mclip-z" min="0" max="100" value="100" style="width:100%;accent-color:#8e44ad"/>
+    </div>
+  </div>
+
+  <!-- View -->
+  <div class="section">
+    <div class="section-title">View</div>
+    <div class="row">
+      <button id="btn-wireframe" class="btn">Wire</button>
+      <button id="btn-xray" class="btn">X-Ray</button>
+    </div>
+  </div>
+
+  <!-- Save -->
+  <div class="section">
+    <div class="section-title">Save</div>
+    <div class="row">
+      <button id="btn-export" class="btn">Export GLB</button>
+      <button id="btn-export-json" class="btn">Export JSON</button>
+    </div>
+  </div>
+</div>
+
+<button id="panel-toggle">☰</button>
+
+<!-- 플로팅 Sim 탭: 패널 접혀도 항상 접근 가능 -->
+<div id="sim-tab">
+  <div class="st-title">Placement + Sim</div>
+  <div class="st-row">
+    <button id="st-mode-fire" class="btn btn-sm fire-active">Fire</button>
+    <button id="st-mode-water" class="btn btn-sm">Water</button>
+    <button id="st-mode-dust" class="btn btn-sm">Dust</button>
+  </div>
+  <div class="st-row">
+    <button id="st-mode-drain" class="btn btn-sm">Drain</button>
+    <button id="st-mode-vent" class="btn btn-sm">Vent</button>
+    <button id="st-mode-erase" class="btn btn-sm">Erase</button>
+  </div>
+  <div class="st-divider"></div>
+  <div class="st-slider">
+    <label>Fire <span id="st-fire-val" style="color:#d94444;font-weight:600">보통</span></label>
+    <input type="range" id="st-fire-speed" min="0" max="10" value="3" style="accent-color:#d94444"/>
+  </div>
+  <div class="st-slider">
+    <label>Water <span id="st-water-val" style="color:#1a6baa;font-weight:600">매우느림</span></label>
+    <input type="range" id="st-water-speed" min="0" max="10" value="1" style="accent-color:#1a6baa"/>
+  </div>
+  <div class="st-slider">
+    <label>Drain <span id="st-drain-val" style="color:#555;font-weight:600">보통</span></label>
+    <input type="range" id="st-drain-speed" min="0" max="10" value="3" style="accent-color:#555"/>
+  </div>
+  <div class="st-slider">
+    <label>Vent <span id="st-vent-val" style="color:#556677;font-weight:600">보통</span></label>
+    <input type="range" id="st-vent-speed" min="0" max="10" value="3" style="accent-color:#556677"/>
+  </div>
+  <div class="st-divider"></div>
+  <div class="st-row">
+    <button id="st-start-sim" class="btn btn-sm accent">Start</button>
+    <button id="st-stop-sim" class="btn btn-sm">Stop</button>
+    <button id="st-reset-sim" class="btn btn-sm danger">Reset</button>
+  </div>
+</div>
+
+<input type="file" id="glb-input" accept=".glb,.gltf" hidden />
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
